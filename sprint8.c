@@ -38,7 +38,7 @@ double calcular_media(const double valores[], int n);
 double calcular_desvio_padrao(const double valores[], int n);
 void apresentar_resultados(const Leitura leituras[], int n, const CalibracaoSensor sensores[], int num_sensores);
 
-int main(void) {
+int main(int argc, char *argv[]) {
     CalibracaoSensor sensores_conhecidos[MAX_SENSORES];
     int num_sensores = carregar_sensores("sensores.csv", sensores_conhecidos, MAX_SENSORES);
 
@@ -48,6 +48,15 @@ int main(void) {
 
     char nome_ficheiro[MAX_NOME_FICHEIRO];
     FILE *fp_dados = NULL;
+
+    if (argc >= 2) {
+        strncpy(nome_ficheiro, argv[1], MAX_NOME_FICHEIRO - 1);
+        nome_ficheiro[MAX_NOME_FICHEIRO - 1] = '\0';
+        fp_dados = fopen(nome_ficheiro, "r");
+        if (fp_dados == NULL) {
+            printf("Ficheiro não encontrado\n");
+        }
+    }
 
     while (fp_dados == NULL) {
         printf("Nome do ficheiro de dados: ");
