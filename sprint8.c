@@ -8,6 +8,7 @@
 #define MAX_LEITURAS 20
 #define MAX_LINHA 128
 #define MAX_NOME_SENSOR 16
+#define MAX_NOME_FICHEIRO 256
 
 typedef struct {
     char nome[MAX_NOME_SENSOR];
@@ -30,7 +31,7 @@ int procurar_sensor(const char *nome, const CalibracaoSensor sensores[], int num
 double converter_sensor_para_temp(CalibracaoSensor sensor, int valor_sensor);
 int temperatura_eh_valida(CalibracaoSensor sensor, double temp);
 int leitura_duplicada(const Leitura leituras[], int n, const char *sensor, int instante);
-int ler_sequencia_valores(Leitura leituras[], int max_leituras, const CalibracaoSensor sensores[], int num_sensores);
+int ler_sequencia_valores(FILE *fp, Leitura leituras[], int max_leituras, const CalibracaoSensor sensores[], int num_sensores);
 double calcular_minimo(const double valores[], int n);
 double calcular_maximo(const double valores[], int n);
 double calcular_media(const double valores[], int n);
@@ -45,8 +46,38 @@ int main(void) {
         return 1;
     }
 
+    char nome_ficheiro[MAX_NOME_FICHEIRO];
+    FILE *fp_dados = NULL;
+
+    while (fp_dados == NULL) {
+        printf("Nome do ficheiro de dados: ");
+        if (fgets(nome_ficheiro, sizeof(nome_ficheiro), stdin) == NULL) {
+            return 1;
+        }
+        remover_quebra_linha(nome_ficheiro);
+
+        fp_dados = fopen(nome_ficheiro, "r");
+        if (fp_dados == NULL) {
+            printf("Ficheiro não encontrado\n");
+        }
+    }
+
+    char cabecalho[MAX_LINHA];
+    if (fgets(cabecalho, sizeof(cabecalho), fp_dados) == NULL) {
+        fprintf(stderr, "Erro: cabecalho invalido em %s\n", nome_ficheiro);
+        fclose(fp_dados);
+        return 1;
+    }
+    remover_quebra_linha(cabecalho);
+    if (strcmp(cabecalho, "sensor,instante,valor") != 0) {
+        fprintf(stderr, "Erro: cabecalho invalido em %s\n", nome_ficheiro);
+        fclose(fp_dados);
+        return 1;
+    }
+
     Leitura leituras[MAX_LEITURAS];
-    int total_lidos = ler_sequencia_valores(leituras, MAX_LEITURAS, sensores_conhecidos, num_sensores);
+    int total_lidos = ler_sequencia_valores(fp_dados, leituras, MAX_LEITURAS, sensores_conhecidos, num_sensores);
+    fclose(fp_dados);
 
     if (total_lidos > 0) {
         apresentar_resultados(leituras, total_lidos, sensores_conhecidos, num_sensores);
@@ -151,25 +182,29 @@ int leitura_duplicada(const Leitura leituras[], int n, const char *sensor, int i
     return 0;
 }
 
-int ler_sequencia_valores(Leitura leituras[], int max_leituras, const CalibracaoSensor sensores[], int num_sensores) {
+int ler_sequencia_valores(FILE *fp, Leitura leituras[], int max_leituras, const CalibracaoSensor sensores[], int num_sensores) {
     char linha[MAX_LINHA];
     int validas = 0;
     int contagem_limite = 0;
 
-    while (contagem_limite < max_leituras && fgets(linha, sizeof(linha), stdin) != NULL) {
+    while (contagem_limite < max_leituras && fgets(linha, sizeof(linha), fp) != NULL) {
+        remover_quebra_linha(linha);
+        if (linha[0] == '\0') {
+            continue;
+        }
+
+        if (strcmp(linha, "FIM") == 0) {
+            break;
+        }
+
         char nome_sensor[MAX_NOME_SENSOR];
         int instante = 0;
         int valor_bruto = 0;
         char extra;
 
-        int campos_lidos = sscanf(linha, " %15s %d %d %c", nome_sensor, &instante, &valor_bruto, &extra);
-
-        if (campos_lidos <= 0) {
+        if (sscanf(linha, "%15[^,]", nome_sensor) != 1) {
+            printf("Sensor desconhecido\n");
             continue;
-        }
-
-        if (campos_lidos == 1 && strcmp(nome_sensor, "FIM") == 0) {
-            break;
         }
 
         int idx_sensor = procurar_sensor(nome_sensor, sensores, num_sensores);
@@ -178,6 +213,7 @@ int ler_sequencia_valores(Leitura leituras[], int max_leituras, const Calibracao
             continue;
         }
 
+        int campos_lidos = sscanf(linha, "%15[^,],%d,%d %c", nome_sensor, &instante, &valor_bruto, &extra);
         if (campos_lidos != 3) {
             printf("Linha inválida\n");
             continue;
@@ -197,7 +233,7 @@ int ler_sequencia_valores(Leitura leituras[], int max_leituras, const Calibracao
             continue;
         }
 
-        printf("%.2f\n", temp);
+        printf("[%s]: %.2f (t=%d)\n", nome_sensor, temp, instante);
         strcpy(leituras[validas].sensor, nome_sensor);
         leituras[validas].instante = instante;
         leituras[validas].valor_bruto = valor_bruto;
