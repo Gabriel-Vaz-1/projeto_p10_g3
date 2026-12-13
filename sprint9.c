@@ -132,15 +132,11 @@ double ler_temperatura(int valor_bruto, CalibracaoSensor cal) {
     return (valor_bruto / 1023.0) * cal.ganho + cal.desvio;
 }
 
-int ler_sequencia_valores(FILE *fp, Leitura **leituras_out,
+int ler_sequencia_valores(FILE *fp, Leitura **leituras_ptr, int *validas_ptr, int *capacidade_ptr,
                           const CalibracaoSensor *sensores, int total_sensores) {
     char linha[MAX_LINHA];
     char nome_sensor[MAX_NOME_SENSOR];
     int instante, valor;
-
-    Leitura *leituras = NULL;
-    int validas = 0;
-    int capacidade = 0;
 
     while (fgets(linha, sizeof(linha), fp) != NULL) {
         remover_quebra_linha(linha);
@@ -178,35 +174,27 @@ int ler_sequencia_valores(FILE *fp, Leitura **leituras_out,
             continue;
         }
 
-        if (validas == capacidade) {
-            int nova_cap = (capacidade == 0) ? 16 : capacidade * 2;
-            Leitura *novo = realloc(leituras, (size_t)nova_cap * sizeof(Leitura));
+        if (*validas_ptr == *capacidade_ptr) {
+            int nova_cap = (*capacidade_ptr == 0) ? 16 : (*capacidade_ptr) * 2;
+            Leitura *novo = realloc(*leituras_ptr, (size_t)nova_cap * sizeof(Leitura));
             if (novo == NULL) {
                 fprintf(stderr, "Aviso: memoria insuficiente para guardar mais leituras\n");
-                break;
+                return -1;
             }
-            leituras = novo;
-            capacidade = nova_cap;
+            *leituras_ptr = novo;
+            *capacidade_ptr = nova_cap;
         }
 
-        strcpy(leituras[validas].sensor, nome_sensor);
-        leituras[validas].instante = instante;
-        leituras[validas].valor = valor;
-        leituras[validas].temperatura = temp;
+        strcpy((*leituras_ptr)[*validas_ptr].sensor, nome_sensor);
+        (*leituras_ptr)[*validas_ptr].instante = instante;
+        (*leituras_ptr)[*validas_ptr].valor = valor;
+        (*leituras_ptr)[*validas_ptr].temperatura = temp;
 
         printf("[%s]: %.2f (t=%d)\n", nome_sensor, temp, instante);
-        validas++;
+        (*validas_ptr)++;
     }
 
-    if (validas > 0) {
-        Leitura *ajustado = realloc(leituras, (size_t)validas * sizeof(Leitura));
-        if (ajustado != NULL) {
-            leituras = ajustado;
-        }
-    }
-
-    *leituras_out = leituras;
-    return validas;
+    return 0;
 }
 
 void apresentar_resultados(const Leitura *leituras, int total_leituras,
@@ -269,47 +257,86 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    FILE *fp_dados = NULL;
-    char nome_ficheiro[MAX_NOME_FICHEIRO];
+    Leitura *leituras = NULL;
+    int total_leituras = 0;
+    int capacidade_leituras = 0;
+    int ficheiros_validos_abertos = 0;
 
-    if (argc >= 2) {
-        strncpy(nome_ficheiro, argv[1], sizeof(nome_ficheiro) - 1);
-        nome_ficheiro[sizeof(nome_ficheiro) - 1] = '\0';
-        fp_dados = fopen(nome_ficheiro, "r");
+    for (int i = 1; i < argc; i++) {
+        FILE *fp = fopen(argv[i], "r");
+        if (fp == NULL) {
+            fprintf(stderr, "Aviso: nao foi possivel abrir %s\n", argv[i]);
+            continue;
+        }
+
+        char linha[MAX_LINHA];
+        if (fgets(linha, sizeof(linha), fp) == NULL) {
+            fprintf(stderr, "Aviso: ficheiro %s vazio\n", argv[i]);
+            fclose(fp);
+            continue;
+        }
+
+        remover_quebra_linha(linha);
+        if (strcmp(linha, "sensor,instante,valor") != 0) {
+            fprintf(stderr, "Aviso: cabecalho invalido em %s\n", argv[i]);
+            fclose(fp);
+            continue;
+        }
+
+        ficheiros_validos_abertos++;
+        int status = ler_sequencia_valores(fp, &leituras, &total_leituras, &capacidade_leituras,
+                                           sensores, total_sensores);
+        fclose(fp);
+
+        if (status == -1) {
+            break;
+        }
     }
 
-    while (fp_dados == NULL) {
-        printf("Nome do ficheiro de dados: ");
-        if (fgets(nome_ficheiro, sizeof(nome_ficheiro), stdin) == NULL) {
+    if (ficheiros_validos_abertos == 0) {
+        FILE *fp_dados = NULL;
+        char nome_ficheiro[MAX_NOME_FICHEIRO];
+
+        while (fp_dados == NULL) {
+            printf("Nome do ficheiro de dados: ");
+            if (fgets(nome_ficheiro, sizeof(nome_ficheiro), stdin) == NULL) {
+                free(sensores);
+                return 1;
+            }
+            remover_quebra_linha(nome_ficheiro);
+            fp_dados = fopen(nome_ficheiro, "r");
+            if (fp_dados == NULL) {
+                printf("Ficheiro não encontrado\n");
+            }
+        }
+
+        char linha[MAX_LINHA];
+        if (fgets(linha, sizeof(linha), fp_dados) == NULL) {
+            fprintf(stderr, "Erro: ficheiro de dados vazio\n");
+            fclose(fp_dados);
             free(sensores);
             return 1;
         }
-        remover_quebra_linha(nome_ficheiro);
-        fp_dados = fopen(nome_ficheiro, "r");
-        if (fp_dados == NULL) {
-            printf("Ficheiro não encontrado\n");
+
+        remover_quebra_linha(linha);
+        if (strcmp(linha, "sensor,instante,valor") != 0) {
+            fprintf(stderr, "Erro: cabecalho invalido em %s\n", nome_ficheiro);
+            fclose(fp_dados);
+            free(sensores);
+            return 1;
+        }
+
+        ler_sequencia_valores(fp_dados, &leituras, &total_leituras, &capacidade_leituras,
+                              sensores, total_sensores);
+        fclose(fp_dados);
+    }
+
+    if (total_leituras > 0) {
+        Leitura *ajustado = realloc(leituras, (size_t)total_leituras * sizeof(Leitura));
+        if (ajustado != NULL) {
+            leituras = ajustado;
         }
     }
-
-    char linha[MAX_LINHA];
-    if (fgets(linha, sizeof(linha), fp_dados) == NULL) {
-        fprintf(stderr, "Erro: ficheiro de dados vazio\n");
-        fclose(fp_dados);
-        free(sensores);
-        return 1;
-    }
-
-    remover_quebra_linha(linha);
-    if (strcmp(linha, "sensor,instante,valor") != 0) {
-        fprintf(stderr, "Erro: cabecalho invalido em %s\n", nome_ficheiro);
-        fclose(fp_dados);
-        free(sensores);
-        return 1;
-    }
-
-    Leitura *leituras = NULL;
-    int total_leituras = ler_sequencia_valores(fp_dados, &leituras, sensores, total_sensores);
-    fclose(fp_dados);
 
     apresentar_resultados(leituras, total_leituras, sensores, total_sensores);
 
