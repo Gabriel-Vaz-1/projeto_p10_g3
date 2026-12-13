@@ -4,7 +4,6 @@
 #include <math.h>
 #include <ctype.h>
 
-#define MAX_LEITURAS 20
 #define MAX_NOME_SENSOR 16
 #define MAX_LINHA 256
 #define MAX_NOME_FICHEIRO 256
@@ -133,14 +132,17 @@ double ler_temperatura(int valor_bruto, CalibracaoSensor cal) {
     return (valor_bruto / 1023.0) * cal.ganho + cal.desvio;
 }
 
-int ler_sequencia_valores(FILE *fp, Leitura leituras[], const CalibracaoSensor *sensores, int total_sensores) {
+int ler_sequencia_valores(FILE *fp, Leitura **leituras_out,
+                          const CalibracaoSensor *sensores, int total_sensores) {
     char linha[MAX_LINHA];
     char nome_sensor[MAX_NOME_SENSOR];
     int instante, valor;
-    int validas = 0;
-    int contagem_limite = 0;
 
-    while (contagem_limite < MAX_LEITURAS && fgets(linha, sizeof(linha), fp) != NULL) {
+    Leitura *leituras = NULL;
+    int validas = 0;
+    int capacidade = 0;
+
+    while (fgets(linha, sizeof(linha), fp) != NULL) {
         remover_quebra_linha(linha);
 
         if (strcmp(linha, "FIM") == 0) {
@@ -173,8 +175,18 @@ int ler_sequencia_valores(FILE *fp, Leitura leituras[], const CalibracaoSensor *
 
         if (temp < cal.t_min || temp > cal.t_max) {
             printf("Valor fora da gama\n");
-            contagem_limite++;
             continue;
+        }
+
+        if (validas == capacidade) {
+            int nova_cap = (capacidade == 0) ? 16 : capacidade * 2;
+            Leitura *novo = realloc(leituras, (size_t)nova_cap * sizeof(Leitura));
+            if (novo == NULL) {
+                fprintf(stderr, "Aviso: memoria insuficiente para guardar mais leituras\n");
+                break;
+            }
+            leituras = novo;
+            capacidade = nova_cap;
         }
 
         strcpy(leituras[validas].sensor, nome_sensor);
@@ -184,13 +196,20 @@ int ler_sequencia_valores(FILE *fp, Leitura leituras[], const CalibracaoSensor *
 
         printf("[%s]: %.2f (t=%d)\n", nome_sensor, temp, instante);
         validas++;
-        contagem_limite++;
     }
 
+    if (validas > 0) {
+        Leitura *ajustado = realloc(leituras, (size_t)validas * sizeof(Leitura));
+        if (ajustado != NULL) {
+            leituras = ajustado;
+        }
+    }
+
+    *leituras_out = leituras;
     return validas;
 }
 
-void apresentar_resultados(const Leitura leituras[], int total_leituras,
+void apresentar_resultados(const Leitura *leituras, int total_leituras,
                            const CalibracaoSensor *sensores, int total_sensores) {
     printf("\nLeituras registadas (sensor instante: valor -> temperatura):\n");
     for (int i = 0; i < total_leituras; i++) {
@@ -288,12 +307,13 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    Leitura leituras[MAX_LEITURAS];
-    int total_leituras = ler_sequencia_valores(fp_dados, leituras, sensores, total_sensores);
+    Leitura *leituras = NULL;
+    int total_leituras = ler_sequencia_valores(fp_dados, &leituras, sensores, total_sensores);
     fclose(fp_dados);
 
     apresentar_resultados(leituras, total_leituras, sensores, total_sensores);
 
+    free(leituras);
     free(sensores);
     return 0;
 }
